@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monitor de tráfego</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <header class="topo">
+    <div class="pagina topo-conteudo">
+      <div>
+        <h1>Monitor de tráfego</h1>
+        <p class="captura" id="captura">Carregando a análise…</p>
+      </div>
+      <nav aria-label="Seções da página">
+        <a href="#visao-geral">Visão geral</a>
+        <a href="#alertas">Alertas</a>
+        <a href="#comunicacoes">Comunicações</a>
+        <a href="#dns">DNS</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="pagina" id="conteudo">
+    <section id="visao-geral" aria-labelledby="titulo-visao">
+      <h2 id="titulo-visao">Visão geral</h2>
+      <dl class="numeros" id="numeros"></dl>
+      <figure class="linha-tempo">
+        <div class="linha-tempo-grade" id="linha-tempo"></div>
+        <figcaption>
+          Cada traço é um pacote, na posição do horário em que passou pela interface.
+          As faixas amarelas são os períodos com alerta, numerados como na lista abaixo.
+        </figcaption>
+      </figure>
+    </section>
+
+    <section id="alertas" aria-labelledby="titulo-alertas">
+      <h2 id="titulo-alertas">Alertas</h2>
+      <p class="nota">
+        Cada alerta aponta um comportamento a investigar. A captura mostra o que passou
+        pela rede, mas não a intenção de quem enviou.
+      </p>
+      <ol class="alertas" id="lista-alertas"></ol>
+    </section>
+
+    <section id="comunicacoes" aria-labelledby="titulo-comunicacoes">
+      <h2 id="titulo-comunicacoes">Comunicações</h2>
+      <div class="filtros" role="group" aria-label="Filtrar pacotes">
+        <button type="button" data-filtro="todos" aria-pressed="true">Todos</button>
+        <button type="button" data-filtro="TCP" aria-pressed="false">TCP</button>
+        <button type="button" data-filtro="UDP" aria-pressed="false">UDP</button>
+        <button type="button" data-filtro="HTTP" aria-pressed="false">Respostas HTTP</button>
+      </div>
+      <div class="recorte" id="recorte" hidden>
+        <p id="recorte-texto"></p>
+        <button type="button" id="limpar-recorte">Mostrar todos os pacotes</button>
+      </div>
+      <p class="contagem" id="contagem" aria-live="polite"></p>
+      <div class="tabela-rolagem" tabindex="0" aria-label="Tabela de pacotes, role para ver mais">
+        <table class="tabela">
+          <thead>
+            <tr>
+              <th scope="col">Nº</th>
+              <th scope="col">Horário</th>
+              <th scope="col">Origem</th>
+              <th scope="col">Destino</th>
+              <th scope="col">Protocolo</th>
+              <th scope="col">Flag TCP</th>
+              <th scope="col">Status HTTP</th>
+              <th scope="col" class="numero">Tamanho</th>
+            </tr>
+          </thead>
+          <tbody id="corpo-pacotes"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="dns" aria-labelledby="titulo-dns">
+      <h2 id="titulo-dns">DNS</h2>
+      <div id="conteudo-dns"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+
+</html>
