@@ -6,10 +6,19 @@ import threading  # para rodar mais de um servidor ao mesmo tempo
 from config import HOST, PORTA_HTTP, PORTA_TCP, PORTA_UDP
 
 
-# Handler próprio: herda tudo do servidor de arquivos e muda só o GET.
 class Handler(http.server.SimpleHTTPRequestHandler):
-    # Chamado a cada pedido GET. self.path é o caminho pedido (ex.: "/admin").
+    """Handler HTTP do laboratório.
+
+    Herda tudo do servidor de arquivos da biblioteca padrão e muda só o GET,
+    para criar as rotas /admin (403) e /login (200).
+    """
+
     def do_GET(self):
+        """Responde a cada pedido GET conforme o caminho pedido.
+
+        self.path é o caminho (ex.: "/admin"). /admin devolve 403, /login
+        devolve 200 com "login recebido" e o resto entrega o arquivo de public/.
+        """
         if self.path == "/admin":
             # O recurso existe, mas o cliente não tem permissão: 403 Forbidden.
             self.send_error(403)
@@ -29,18 +38,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             super().do_GET()
 
 
-# Handler do eco: devolve ao cliente exatamente o que ele mandou.
 class EcoTCP(socketserver.BaseRequestHandler):
-    # Chamado uma vez por conexão. self.request é o socket conectado ao cliente.
+    """Handler do servidor de eco TCP: devolve ao cliente o que ele mandou."""
+
     def handle(self):
+        """Atende uma conexão TCP: lê a mensagem e envia a mesma de volta.
+
+        É chamado uma vez por conexão. self.request é o socket conectado ao cliente.
+        """
         dados = self.request.recv(1024)  # lê até 1024 bytes do que o cliente enviou
         # manda tudo de volta (sendall garante que nada fique para trás)
         self.request.sendall(dados)
 
 
-# Handler do UDP: responde "ok" a cada datagrama recebido.
 class RespostaUDP(socketserver.BaseRequestHandler):
+    """Handler do servidor UDP: responde "ok" a cada datagrama recebido."""
+
     def handle(self):
+        """Atende um datagrama UDP respondendo "ok" para quem o enviou.
+
+        É chamado uma vez por datagrama (no UDP não existe conexão).
+        """
         # No UDP, self.request é uma dupla: (bytes recebidos, socket do servidor).
         dados, sock = self.request
         # Sem conexão, é preciso dizer para onde vai a resposta: o endereço de quem mandou.

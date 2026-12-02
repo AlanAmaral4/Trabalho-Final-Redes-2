@@ -6,8 +6,12 @@ import urllib.request  # cliente HTTP pronto
 from config import HOST, MARCADOR, PORTA_HTTP, PORTA_TCP, PORTA_UDP
 
 
-# Abre uma conexão TCP com o eco, envia a mensagem e lê a resposta.
 def enviar_tcp(mensagem):
+    """Abre uma conexão TCP com o eco, envia a mensagem e lê a resposta.
+
+    mensagem: texto a enviar (ex.: "ola"). Mostra no terminal o que foi
+    enviado e o que voltou.
+    """
     # O "with" fecha a conexão no fim (é aí que saem os FIN).
     with socket.create_connection((HOST, PORTA_TCP)) as sock:
         sock.sendall(mensagem.encode())  # str → bytes: pela rede só passam bytes
@@ -15,8 +19,12 @@ def enviar_tcp(mensagem):
     print(f"  TCP: enviou {mensagem!r}, recebeu {resposta.decode()!r}")
 
 
-# Envia um datagrama UDP e espera o "ok" do servidor.
 def enviar_udp(mensagem):
+    """Envia um datagrama UDP e espera o "ok" do servidor.
+
+    mensagem: texto a enviar (ex.: "oi"). Mostra no terminal o que foi
+    enviado e o que voltou.
+    """
     # SOCK_DGRAM = UDP. Não há conexão: o destino vai em cada sendto.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.sendto(mensagem.encode(), (HOST, PORTA_UDP))
@@ -24,8 +32,13 @@ def enviar_udp(mensagem):
     print(f"  UDP: enviou {mensagem!r}, recebeu {resposta.decode()!r}")
 
 
-# Faz um GET e mostra o código de status. Não imprime o caminho, que pode ter senha.
 def pedir_http(caminho):
+    """Faz um GET no servidor HTTP e mostra o código de status.
+
+    caminho: o que vem depois da porta (ex.: "/admin"). Respostas de erro,
+    como o 403, também são lidas e mostradas. O caminho não é impresso,
+    porque pode conter senha.
+    """
     url = f"http://{HOST}:{PORTA_HTTP}{caminho}"
     try:
         with urllib.request.urlopen(url) as resposta:
