@@ -8,11 +8,20 @@ from config import ARQUIVO_PCAP  # "captura.pcap", o arquivo padrão
 
 
 def carregar(caminho):
+    """Lê um arquivo .pcap e devolve a lista de pacotes.
+
+    caminho: caminho do arquivo, por exemplo "captura.pcap".
+    """
     # rdpcap lê o arquivo .pcap e devolve a lista de pacotes
     return rdpcap(caminho)
 
 
 def horario(pacote):
+    """Devolve o instante em que o pacote foi capturado, como texto.
+
+    O formato é "2026-12-01T00:39:01.866" (data, hora e milissegundos),
+    que é o que o dashboard espera.
+    """
     # pacote.time é o instante da captura em segundos desde 1970 (timestamp)
     instante = datetime.fromtimestamp(float(pacote.time))
     # Texto no formato "2026-12-01T00:39:01.866", o que o dashboard espera
@@ -20,7 +29,13 @@ def horario(pacote):
 
 
 def extrair_pacotes(pacotes):
+    """Transforma cada pacote num dicionário com os dados principais.
 
+    Para cada pacote: número (a partir de 1), horário, IPs de origem e
+    destino, protocolo (TCP, UDP ou outro), portas, flags TCP, status HTTP
+    (só nas respostas HTTP) e tamanho. É o que a rota /pacotes devolve.
+    Nenhum pacote é descartado, nem os repetidos.
+    """
     registros = []
 
     # enumerate(..., 1) numera os pacotes a partir de 1, como no Wireshark
@@ -65,6 +80,11 @@ def extrair_pacotes(pacotes):
 
 
 def resumo(pacotes, caminho):
+    """Devolve um resumo da captura inteira (rota /resumo).
+
+    Inclui o nome do arquivo, o horário do primeiro e do último pacote,
+    a duração em segundos e quantos pacotes há no total e por protocolo.
+    """
     primeiro = pacotes[0]
     ultimo = pacotes[-1]  # índice -1 é o último item da lista
 
@@ -94,6 +114,12 @@ def resumo(pacotes, caminho):
 
 
 def dns(pacotes):
+    """Lista as consultas e respostas DNS da captura (rota /dns).
+
+    Cada registro diz se é consulta ou resposta, o nome pesquisado e,
+    nas respostas, o endereço encontrado ou "NÃO EXISTE". Sem nenhum
+    pacote DNS, devolve só uma mensagem avisando.
+    """
     registros = []
 
     for pacote in pacotes:
