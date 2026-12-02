@@ -1,10 +1,19 @@
+import re  # expressões regulares, para achar "senha=..." no payload
 import sys  # sys.argv: argumentos passados na linha de comando
+from collections import defaultdict  # dicionário que cria a lista vazia sozinho
 from datetime import datetime
 from pathlib import Path  # Path(caminho).name pega só o nome do arquivo
 
 from scapy.all import DNS, IP, TCP, UDP, rdpcap
 
-from config import ARQUIVO_PCAP  # "captura.pcap", o arquivo padrão
+from config import (
+    ARQUIVO_PCAP,  # "captura.pcap", o arquivo padrão
+    MARCADOR,  # "EVENTO_SUSPEITO"
+    RAJADA_UDP_JANELA,  # 5 segundos
+    RAJADA_UDP_QTD,  # 10 datagramas
+    TENTATIVAS_403_JANELA,  # 60 segundos
+    TENTATIVAS_403_QTD,  # 3 respostas 403
+)
 
 
 def carregar(caminho):
@@ -161,6 +170,221 @@ def dns(pacotes):
     return {"mensagem": None, "registros": registros}
 
 
+# ---------------------------------------------------------------------------
+# Etapa 5: as 4 regras de alerta
+# ---------------------------------------------------------------------------
+
+
+def payload(pacote):
+    """Devolve os dados (payload) do pacote em bytes, depois do cabeçalho TCP ou UDP.
+
+    Pacote sem TCP nem UDP devolve b"" (bytes vazios), para que as regras
+    possam procurar texto em qualquer pacote sem dar erro.
+    """
+    if TCP in pacote:
+        return bytes(pacote[TCP].payload)
+    if UDP in pacote:
+        return bytes(pacote[UDP].payload)
+    return b""
+
+
+def mascarar(valor):
+    """Esconde o meio de uma senha: "teste123" vira "te****23".
+
+    Com 4 caracteres ou menos, devolve só "****" (mostrar as pontas
+    entregaria quase a senha inteira). A senha completa nunca é guardada.
+    """
+    if len(valor) <= 4:
+        return "****"
+    # valor[:2] = 2 primeiros caracteres; valor[-2:] = 2 últimos
+    return valor[:2] + "****" + valor[-2:]
+
+
+def segundos(numero):
+    """Formata segundos com 3 casas e vírgula, como se escreve em português: 0,002."""
+    return f"{numero:.3f}".replace(".", ",")
+
+
+def criar_alerta(regra, descricao, primeiro, ultimo, ips, ocorrencias, evidencia):
+    """Monta o dicionário de um alerta no formato que o dashboard espera.
+
+    primeiro e ultimo são pacotes: deles saem os horários de início e fim.
+    """
+    return {
+        "regra": regra,
+        "descricao": descricao,
+        "inicio": horario(primeiro),
+        "fim": horario(ultimo),
+        "ips": ips,
+        "ocorrencias": ocorrencias,
+        "evidencia": evidencia,
+    }
+
+
+def achar_rajada(grupo, quantidade, janela):
+    """Procura `quantidade` pacotes do grupo dentro de `janela` segundos.
+
+    É a janela deslizante: olhamos cada pacote i e o pacote que está
+    `quantidade - 1` posições à frente. Se a distância de tempo entre os
+    dois for no máximo `janela`, há pelo menos `quantidade` pacotes nesse
+    intervalo. Os pacotes já estão em ordem de captura (do mais antigo ao
+    mais novo).
+
+    Devolve os pacotes da janela (do pacote i até `janela` segundos depois)
+    ou uma lista vazia se não achar. Assim um pacote isolado, de antes,
+    não entra no alerta.
+    """
+    # Se i passar desse limite, não sobram pacotes suficientes à frente
+    for i in range(len(grupo) - quantidade + 1):
+        inicio = grupo[i].time
+        fim = grupo[i + quantidade - 1].time
+        if fim - inicio <= janela:
+            # Achou: pega, a partir de i, todos os pacotes que cabem na janela
+            return [p for p in grupo[i:] if p.time - inicio <= janela]
+    return []
+
+
+def regra_marcador(pacotes):
+    """Regra 1: pacotes cujo payload contém o MARCADOR.
+
+    Gera no máximo 1 alerta, com o número de pacotes encontrados.
+    """
+    encontrados = []
+    for pacote in pacotes:
+        # MARCADOR é texto; o payload é bytes, então comparamos com encode()
+        if MARCADOR.encode() in payload(pacote):
+            encontrados.append(pacote)
+
+    if not encontrados:
+        return []  # nenhum pacote: nenhum alerta
+
+    # set() junta os IPs sem repetir; sorted() devolve uma lista em ordem
+    ips = sorted(set(p[IP].src for p in encontrados) | set(p[IP].dst for p in encontrados))
+    alerta = criar_alerta(
+        "Marcador encontrado",
+        f"Pacotes com o marcador {MARCADOR} — comportamento a investigar",
+        encontrados[0],
+        encontrados[-1],
+        ips,
+        len(encontrados),
+        f"{len(encontrados)} pacotes com o texto {MARCADOR}",
+    )
+    return [alerta]
+
+
+def regra_rajada_udp(pacotes):
+    """Regra 2: muitos datagramas UDP para o mesmo destino em pouco tempo.
+
+    Agrupa os pacotes UDP por destino (IP, porta). Se um grupo tiver
+    RAJADA_UDP_QTD pacotes em até RAJADA_UDP_JANELA segundos, gera
+    1 alerta para aquele destino.
+    """
+    # Chave: (IP de destino, porta de destino). Valor: lista de pacotes.
+    # O defaultdict(list) cria a lista vazia na primeira vez que a chave aparece.
+    grupos = defaultdict(list)
+    for pacote in pacotes:
+        if UDP in pacote:
+            destino = (pacote[IP].dst, pacote[UDP].dport)
+            grupos[destino].append(pacote)
+
+    alertas = []
+    # .items() percorre as duplas (chave, valor) do dicionário
+    for (ip, porta), grupo in grupos.items():
+        rajada = achar_rajada(grupo, RAJADA_UDP_QTD, RAJADA_UDP_JANELA)
+        if rajada:  # lista vazia conta como False: sem rajada, sem alerta
+            duracao = float(rajada[-1].time - rajada[0].time)
+            alertas.append(
+                criar_alerta(
+                    "Rajada UDP",
+                    f"Muitos datagramas UDP para {ip}:{porta} em pouco tempo — comportamento a investigar",
+                    rajada[0],
+                    rajada[-1],
+                    [ip],
+                    len(rajada),
+                    f"{len(rajada)} datagramas UDP para {ip}:{porta} em {segundos(duracao)} s",
+                )
+            )
+    return alertas
+
+
+def regra_tentativas_403(pacotes):
+    """Regra 3: várias respostas HTTP 403 para o mesmo cliente.
+
+    Agrupa as respostas 403 pelo IP de DESTINO (quem recebe o 403 é o
+    cliente que tentou acessar). Grupo com TENTATIVAS_403_QTD respostas
+    em até TENTATIVAS_403_JANELA segundos gera 1 alerta.
+    """
+    grupos = defaultdict(list)
+    for pacote in pacotes:
+        dados = payload(pacote)
+        # Resposta HTTP com o código 403 nas posições 9 a 11 ("HTTP/1.0 403 ...")
+        if dados.startswith(b"HTTP/1.") and dados[9:12] == b"403":
+            grupos[pacote[IP].dst].append(pacote)
+
+    alertas = []
+    for ip, grupo in grupos.items():
+        tentativas = achar_rajada(grupo, TENTATIVAS_403_QTD, TENTATIVAS_403_JANELA)
+        if tentativas:
+            duracao = float(tentativas[-1].time - tentativas[0].time)
+            alertas.append(
+                criar_alerta(
+                    "Tentativas repetidas",
+                    "Tentativas repetidas de acesso a recurso restrito — comportamento a investigar",
+                    tentativas[0],
+                    tentativas[-1],
+                    [ip],
+                    len(tentativas),
+                    f"{len(tentativas)} respostas HTTP 403 para {ip} em {segundos(duracao)} s",
+                )
+            )
+    return alertas
+
+
+def regra_credencial(pacotes):
+    """Regra 4: senha enviada sem criptografia (ex.: "senha=teste123" na URL).
+
+    Gera 1 alerta por ocorrência, sempre com o valor MASCARADO.
+    """
+    # rb"..." é um padrão de bytes. Grupo 1: o nome do campo.
+    # Grupo 2: o valor, até o próximo "&" ou espaço ([^&\s]+).
+    padrao = rb"(senha|password|pass)=([^&\s]+)"
+
+    alertas = []
+    for pacote in pacotes:
+        if TCP not in pacote:
+            continue
+        # finditer devolve cada trecho do payload que casou com o padrão
+        for achado in re.finditer(padrao, payload(pacote)):
+            campo = achado.group(1).decode()  # ex.: "senha"
+            valor = mascarar(achado.group(2).decode())  # ex.: "te****23"
+            alertas.append(
+                criar_alerta(
+                    "Credencial em texto claro",
+                    "Credencial enviada sem criptografia — comportamento a investigar",
+                    pacote,
+                    pacote,
+                    sorted({pacote[IP].src, pacote[IP].dst}),
+                    1,
+                    f"{campo}={valor} de {pacote[IP].src} para {pacote[IP].dst}",
+                )
+            )
+    return alertas
+
+
+def alertas(pacotes):
+    """Junta os alertas das 4 regras, em ordem de início (rota /alertas)."""
+    todos = (
+        regra_marcador(pacotes)
+        + regra_rajada_udp(pacotes)
+        + regra_tentativas_403(pacotes)
+        + regra_credencial(pacotes)
+    )
+    # Ordena pelo campo "inicio" de cada alerta. Como o horário está no
+    # formato "2026-12-01T00:39:01.866", a ordem do texto é a ordem do tempo.
+    todos.sort(key=lambda alerta: alerta["inicio"])
+    return todos
+
+
 # Este bloco só roda quando executamos "python analise.py ...".
 # Quando o api.py faz "import analise", ele é ignorado (nada é impresso).
 if __name__ == "__main__":
@@ -183,3 +407,9 @@ if __name__ == "__main__":
     for registro in resultado_dns["registros"]:
         if registro["resposta"] == "NÃO EXISTE":
             print("  Nome inexistente:", registro["nome"])
+
+    lista_alertas = alertas(pacotes)
+    print("Alertas:", len(lista_alertas))
+    # enumerate(..., 1) numera os alertas a partir de 1
+    for numero, alerta in enumerate(lista_alertas, 1):
+        print(f"  {numero}. {alerta['regra']}: {alerta['evidencia']}")
